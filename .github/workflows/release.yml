@@ -1,20 +1,49 @@
-name: Upload verified release archives
+name: Test release archives
 on:
   workflow_dispatch:
+    inputs:
+      tag:
+        description: Release version
+        required: true
+        default: '2.0.0'
 permissions:
-  contents: write
+  contents: read
 jobs:
-  upload:
-    runs-on: ubuntu-latest
+  verify:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-latest
+            archive: linux-x86_64.tar.gz
+          - os: windows-latest
+            archive: windows-x86_64.zip
+          - os: macos-15
+            archive: macos-arm64.tar.gz
+          - os: macos-15-intel
+            archive: macos-x86_64.tar.gz
+    runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: packages/2.0.0
+          ref: ${{ inputs.tag }}
           persist-credentials: false
-      - name: Verify archives and attach to draft
+      - run: cargo test --locked
+      - name: Verify checksum and launch packaged program
+        shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ inputs.tag }}
+          ARCHIVE: ${{ matrix.archive }}
         run: |
-          echo "f2ce968f7e22c7a9b04c93333b0579cdcb143c494ff2e0d97baf1cb5a6037548  SHA256SUMS" | sha256sum -c -
-          sha256sum -c SHA256SUMS
-          gh release upload 2.0.0 SHA256SUMS *.tar.gz *.zip
+          set -eo pipefail
+          file="pixel-flashtool-$VERSION-$ARCHIVE"
+          gh release download "$VERSION" -p "$file" -p SHA256SUMS
+          grep -F "  $file" SHA256SUMS | shasum -a 256 -c -
+          if [[ "$file" == *.zip ]]; then
+            unzip -o "$file"
+          else
+            tar xzf "$file"
+          fi
+          ./pixel-flashtool --version | grep -F "$VERSION"
+          printf '1\n0\n0\n' | ./pixel-flashtool
