@@ -24,26 +24,38 @@ jobs:
             archive: macos-x86_64.tar.gz
     runs-on: ${{ matrix.os }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v6
         with:
           ref: ${{ inputs.tag }}
           persist-credentials: false
       - run: cargo test --locked
-      - name: Verify checksum and launch packaged program
-        shell: bash
+      - name: Download archive
         env:
           GH_TOKEN: ${{ github.token }}
           VERSION: ${{ inputs.tag }}
           ARCHIVE: ${{ matrix.archive }}
+        shell: bash
+        run: gh release download "$VERSION" -p "pixel-flashtool-$VERSION-$ARCHIVE" -p SHA256SUMS
+      - name: Verify checksum
+        shell: pwsh
+        env:
+          FILE: pixel-flashtool-${{ inputs.tag }}-${{ matrix.archive }}
         run: |
-          set -eo pipefail
-          file="pixel-flashtool-$VERSION-$ARCHIVE"
-          gh release download "$VERSION" -p "$file" -p SHA256SUMS
-          grep -F "  $file" SHA256SUMS | shasum -a 256 -c -
-          if [[ "$file" == *.zip ]]; then
-            unzip -o "$file"
-          else
-            tar xzf "$file"
-          fi
-          ./pixel-flashtool --version | grep -F "$VERSION"
-          printf '1\n0\n0\n' | ./pixel-flashtool
+          $hash = (Get-FileHash -Algorithm SHA256 $env:FILE).Hash
+          if ((Get-Content SHA256SUMS) -notcontains "$hash  $env:FILE") { throw "Checksum mismatch" }
+      - name: Extract archive
+        shell: pwsh
+        env:
+          FILE: pixel-flashtool-${{ inputs.tag }}-${{ matrix.archive }}
+        run: |
+          if ($IsWindows) { Expand-Archive $env:FILE -DestinationPath . -Force }
+          else { tar xzf $env:FILE }
+      - name: Launch packaged program
+        shell: pwsh
+        env:
+          VERSION: ${{ inputs.tag }}
+        run: |
+          $binary = if ($IsWindows) { './pixel-flashtool.exe' } else { './pixel-flashtool' }
+          $banner = & $binary --version
+          if (!$banner -or !$banner.Contains($env:VERSION)) { throw "Unexpected version" }
+          "1`n0`n0" | & $binary
