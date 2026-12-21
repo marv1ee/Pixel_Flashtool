@@ -1,0 +1,20 @@
+name: Upload verified release archives
+on:
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  upload:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: packages/2.0.0
+          persist-credentials: false
+      - name: Verify archives and attach to draft
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          echo "f2ce968f7e22c7a9b04c93333b0579cdcb143c494ff2e0d97baf1cb5a6037548  SHA256SUMS" | sha256sum -c -
+          sha256sum -c SHA256SUMS
+          gh release upload 2.0.0 SHA256SUMS *.tar.gz *.zip
